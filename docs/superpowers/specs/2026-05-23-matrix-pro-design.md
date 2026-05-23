@@ -15,7 +15,7 @@ Matrix Pro is a professional-grade autonomous AI trading agent evolved from the 
 - Primary ticker: MSTR (expandable watchlist)
 - Broker: Alpaca (paper trading mode)
 - Max daily drawdown: 5% ($500)
-- Operating hours: 24h monitoring
+- Operating hours: 24h monitoring (BTC/crypto feeds 24/7, MSTR execution during market + extended hours only)
 - Data budget: ~$30/mo (Polygon.io or Alpaca real-time)
 
 ---
@@ -125,7 +125,7 @@ The council produces:
 
 ## 4. Risk Management (Non-Bypassable)
 
-These limits are hardcoded and cannot be overridden at runtime:
+These limits are set via environment variables at startup. Once the engine boots, they cannot be changed at runtime — a restart is required to update them:
 
 | Rule | Value | Action |
 |------|-------|--------|
@@ -151,7 +151,7 @@ Daily at market close (4:00 PM ET), the system automatically evolves:
 
 - Remove the worst-performing bot (lowest Sharpe, or most negative P&L if tied)
 - Close any open positions held by the killed bot
-- Log retirement to `strategy_graveyard` table with full performance history
+- Log retirement to `strategy_registry` table (mark as retired with full performance history)
 
 ### 5.3 Create
 
@@ -216,8 +216,7 @@ Daily at market close (4:00 PM ET), the system automatically evolves:
 | `risk_events` | Circuit breaker triggers, drawdown hits, forced closes |
 | `signals` | Every strategy signal (even non-executed) — for backtesting |
 | `watchlist` | Tracked tickers with per-ticker config |
-| `strategy_registry` | Every strategy ever created — name, logic hash, creation date, retirement date, lifetime P&L |
-| `strategy_graveyard` | Retired bots with full performance history |
+| `strategy_registry` | Every strategy ever created — name, logic hash, creation date, retirement date, lifetime P&L, active/retired status |
 
 ### 7.2 Redis Channels
 
@@ -369,7 +368,7 @@ DISCORD_WEBHOOK_SYSTEM=
 REDIS_URL=redis://localhost:6379
 DATABASE_URL=postgresql://matrix:matrix@localhost:5432/matrixpro
 
-# Risk (hardcoded defaults, env overrides for tuning)
+# Risk (set at startup, no runtime changes — restart to update)
 MAX_DAILY_DRAWDOWN=0.05
 MAX_POSITION_SIZE=0.01
 MAX_CONCURRENT_POSITIONS=3
