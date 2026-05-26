@@ -52,9 +52,10 @@ class MatrixDashboardServer:
         )
 
         # Socket.IO — use threading async mode so no event loop is required
+        # Mirror the same origins allowed by Flask-CORS
         self.socketio = SocketIO(
             self.app,
-            cors_allowed_origins="*",
+            cors_allowed_origins=["http://localhost:3000", "http://localhost:4000"],
             async_mode="threading",
             logger=False,
             engineio_logger=False,
@@ -88,21 +89,21 @@ class MatrixDashboardServer:
             )
             return client
         except Exception:
-            log.warning("Redis client could not be initialised — running without Redis.")
+            log.warning("Redis client could not be initialised — running without Redis.", exc_info=True)
             return None
 
-    def _init_postgres(self):
+    def _init_postgres(self) -> Optional[psycopg2.extensions.connection]:
         """Create a Postgres connection; return None if construction fails."""
         try:
             conn = psycopg2.connect(
                 host=os.getenv("POSTGRES_HOST", "localhost"),
                 database=os.getenv("POSTGRES_DB", "matrixpro"),
                 user=os.getenv("POSTGRES_USER", "matrix"),
-                password=os.getenv("POSTGRES_PASSWORD", "matrix"),
+                password=os.getenv("POSTGRES_PASSWORD", ""),
             )
             return conn
         except Exception:
-            log.warning("Postgres connection failed — running without Postgres.")
+            log.warning("Postgres connection failed — running without Postgres.", exc_info=True)
             return None
 
     # ---------------------------------------------------------------------- #

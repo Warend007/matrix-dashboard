@@ -7,6 +7,7 @@ Run from /Users/warend:
 
 import time
 import json
+import logging
 import pytest
 from unittest.mock import MagicMock, patch, PropertyMock
 
@@ -198,23 +199,26 @@ class TestConnectionHelpers:
 # ---------------------------------------------------------------------------
 
 class TestWebSocketTracking:
-    def test_connect_adds_to_connected_clients(self, server):
-        """handle_connect adds the request SID to connected_clients."""
-        with server.app.test_request_context():
-            from flask import request as flask_request
-            with patch("flask_socketio.emit"):
-                # Simulate the internal handler directly
-                with server.app.test_request_context():
-                    # Inject a fake sid via the server's internal handler
-                    fake_sid = "test-sid-abc"
-                    server.connected_clients.add(fake_sid)
-        assert "test-sid-abc" in server.connected_clients
+    @pytest.fixture
+    def socketio_client(self, server):
+        """Return a flask_socketio test client for the mocked server."""
+        from flask_socketio import SocketIO
+        return server.socketio.test_client(server.app)
 
-    def test_disconnect_removes_from_connected_clients(self, server):
+    def test_connect_adds_to_connected_clients(self, server, socketio_client):
+        """handle_connect adds the socket SID to connected_clients."""
+        assert len(server.connected_clients) > 0
+
+    def test_connect_emits_connected_event(self, server, socketio_client):
+        """handle_connect emits a 'connected' event back to the client."""
+        received = socketio_client.get_received()
+        assert any(event["name"] == "connected" for event in received)
+
+    def test_disconnect_removes_from_connected_clients(self, server, socketio_client):
         """handle_disconnect removes the SID from connected_clients."""
-        server.connected_clients.add("sid-to-remove")
-        server.connected_clients.discard("sid-to-remove")
-        assert "sid-to-remove" not in server.connected_clients
+        assert len(server.connected_clients) > 0
+        socketio_client.disconnect()
+        assert len(server.connected_clients) == 0
 
     def test_connected_clients_is_a_set(self, server):
         """connected_clients is a set (no duplicate SIDs)."""
@@ -302,23 +306,27 @@ class TestEnvironmentConfig:
 # ---------------------------------------------------------------------------
 
 class TestGracefulDegradation:
-    def test_server_init_survives_redis_failure(self, mock_postgres):
+    def test_server_init_survives_redis_failure(self, mock_postgres, caplog):
         """MatrixDashboardServer initialises even if Redis constructor raises."""
-        with patch("matrix_dashboard_server.redis.Redis", side_effect=Exception("no redis")), \
+        with caplog.at_level(logging.WARNING, logger="matrix_dashboard_server"), \
+             patch("matrix_dashboard_server.redis.Redis", side_effect=Exception("no redis")), \
              patch("matrix_dashboard_server.psycopg2.connect", return_value=mock_postgres):
             from matrix_dashboard_server import MatrixDashboardServer
             # Should not raise — redis_client will be None
             srv = MatrixDashboardServer()
         # redis_client may be None but the server object still exists
         assert srv is not None
+        assert any("Redis" in record.message for record in caplog.records)
 
-    def test_server_init_survives_postgres_failure(self, mock_redis):
+    def test_server_init_survives_postgres_failure(self, mock_redis, caplog):
         """MatrixDashboardServer initialises even if psycopg2.connect raises."""
-        with patch("matrix_dashboard_server.redis.Redis", return_value=mock_redis), \
+        with caplog.at_level(logging.WARNING, logger="matrix_dashboard_server"), \
+             patch("matrix_dashboard_server.redis.Redis", return_value=mock_redis), \
              patch("matrix_dashboard_server.psycopg2.connect", side_effect=Exception("no pg")):
             from matrix_dashboard_server import MatrixDashboardServer
             srv = MatrixDashboardServer()
         assert srv is not None
+        assert any("Postgres" in record.message for record in caplog.records)
 
     def test_health_returns_healthy_status_even_with_dead_dbs(self, mock_redis, mock_postgres):
         """Health endpoint status is 'healthy' (server up) even if DB checks fail."""
