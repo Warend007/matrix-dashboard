@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from threading import Thread
 from typing import Optional
@@ -66,6 +67,9 @@ class MatrixDashboardServer:
         # ------------------------------------------------------------------ #
         self.redis_client: Optional[redis.Redis] = self._init_redis()
         self.postgres_client = self._init_postgres()
+        # psycopg2 connections are not thread-safe; all cursor usage must
+        # acquire this lock to prevent concurrent access on the same connection.
+        self._pg_lock = threading.Lock()
 
         # ------------------------------------------------------------------ #
         # Wiring
@@ -163,7 +167,7 @@ class MatrixDashboardServer:
             client_id = data.get("client_id") if data else None
             if not client_id:
                 client_id = sid
-            log.info("Client %s subscribed to positions", client_id)
+            log.info("Client %s (sid=%s) subscribed to positions", client_id, sid)
             emit(
                 "positions_subscribed",
                 {
@@ -191,8 +195,9 @@ class MatrixDashboardServer:
         if self.postgres_client is None:
             return False
         try:
-            with self.postgres_client.cursor() as cursor:
-                cursor.execute("SELECT 1")
+            with self._pg_lock:
+                with self.postgres_client.cursor() as cursor:
+                    cursor.execute("SELECT 1")
             return True
         except Exception:
             return False
@@ -212,27 +217,36 @@ class MatrixDashboardServer:
             return []
 
         try:
-            with self.postgres_client.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT
-                        strategy_name,
-                        ticker,
-                        direction,
-                        entry_price,
-                        current_price,
-                        entry_time,
-                        position_size
-                    FROM active_positions
-                    WHERE status = 'ACTIVE'
-                    ORDER BY entry_time DESC
-                    """
-                )
-                rows = cursor.fetchall()
+            with self._pg_lock:
+                with self.postgres_client.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT
+                            strategy_name,
+                            ticker,
+                            direction,
+                            entry_price,
+                            current_price,
+                            entry_time,
+                            position_size
+                        FROM active_positions
+                        WHERE status = 'ACTIVE'
+                        ORDER BY entry_time DESC
+                        """
+                    )
+                    rows = cursor.fetchall()
 
             positions = []
             for row in rows:
                 strategy_name, ticker, direction, entry_price, _db_price, entry_time, position_size = row
+
+                # Skip rows with an invalid entry_price to avoid ZeroDivisionError
+                if not entry_price:
+                    log.warning(
+                        "Skipping position for %s/%s — entry_price is 0 or None.",
+                        strategy_name, ticker,
+                    )
+                    continue
 
                 # Current price from Redis — fall back to entry_price on cache miss
                 current_price = entry_price
@@ -301,10 +315,14 @@ class MatrixDashboardServer:
 # --------------------------------------------------------------------------- #
 
 
+_server_instance: Optional[MatrixDashboardServer] = None
+
+
 def create_app() -> Flask:
     """Create and return a configured Flask app (without running it)."""
-    server = MatrixDashboardServer()
-    return server.app
+    global _server_instance
+    _server_instance = MatrixDashboardServer()
+    return _server_instance.app
 
 
 # --------------------------------------------------------------------------- #

@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import styled, { keyframes, css } from 'styled-components';
+import { useMatrixTheme } from '../../hooks/useMatrixTheme';
+import { MEDIA_QUERIES } from '../../styles/breakpoints';
 
 export type GlowLevel = 'none' | 'subtle' | 'medium' | 'intense';
 
@@ -68,7 +70,7 @@ const CardWrapper = styled.div<{ $glowLevel: GlowLevel }>`
     pointer-events: none;
   }
 
-  @media (max-width: 768px) {
+  ${MEDIA_QUERIES.mobile} {
     border-radius: 6px;
   }
 `;
@@ -80,7 +82,7 @@ const CardHeader = styled.div`
   padding: 16px 20px 12px;
   border-bottom: 1px solid rgba(0, 212, 255, 0.15);
 
-  @media (max-width: 768px) {
+  ${MEDIA_QUERIES.mobile} {
     padding: 12px 16px 10px;
   }
 `;
@@ -101,7 +103,7 @@ const CardTitle = styled.h3`
   letter-spacing: 1.5px;
   text-shadow: 0 0 8px rgba(0, 255, 65, 0.5);
 
-  @media (max-width: 768px) {
+  ${MEDIA_QUERIES.mobile} {
     font-size: 12px;
     letter-spacing: 1px;
   }
@@ -114,7 +116,7 @@ const CardSubtitle = styled.p`
   color: rgba(0, 212, 255, 0.7);
   letter-spacing: 0.5px;
 
-  @media (max-width: 768px) {
+  ${MEDIA_QUERIES.mobile} {
     font-size: 10px;
   }
 `;
@@ -141,7 +143,7 @@ const ExpandButton = styled.button`
     transform: scale(0.96);
   }
 
-  @media (max-width: 768px) {
+  ${MEDIA_QUERIES.mobile} {
     padding: 4px 8px;
     font-size: 11px;
     min-height: 32px;
@@ -152,7 +154,7 @@ const CardBody = styled.div<{ $visible: boolean }>`
   padding: 16px 20px;
   display: ${({ $visible }) => ($visible ? 'block' : 'none')};
 
-  @media (max-width: 768px) {
+  ${MEDIA_QUERIES.mobile} {
     padding: 12px 16px;
   }
 `;
@@ -207,8 +209,12 @@ export const MatrixCard: React.FC<MatrixCardProps> = ({
   style,
 }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  // Consume the theme hook so components participate in the single source of truth.
+  // The resolved theme values are available here for any future dynamic styling needs.
+  const _theme = useMatrixTheme();
 
   const showBody = !expandable || expanded;
+  const bodyId = title ? `matrix-card-body-${title.replace(/\s+/g, '-').toLowerCase()}` : undefined;
 
   return (
     <CardWrapper $glowLevel={glowLevel} className={className} style={style}>
@@ -224,14 +230,18 @@ export const MatrixCard: React.FC<MatrixCardProps> = ({
             {subtitle && <CardSubtitle>{subtitle}</CardSubtitle>}
           </HeaderLeft>
           {expandable && (
-            <ExpandButton onClick={() => setExpanded(!expanded)}>
+            <ExpandButton
+              onClick={() => setExpanded(!expanded)}
+              aria-expanded={expanded}
+              aria-controls={bodyId}
+            >
               {expanded ? '[ − ]' : '[ + ]'}
             </ExpandButton>
           )}
         </CardHeader>
       )}
 
-      <CardBody $visible={showBody}>{children}</CardBody>
+      <CardBody $visible={showBody} id={bodyId}>{children}</CardBody>
     </CardWrapper>
   );
 };

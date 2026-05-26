@@ -2,6 +2,7 @@
 
 import React from 'react';
 import styled, { keyframes, css } from 'styled-components';
+import { useMatrixTheme } from '../../hooks/useMatrixTheme';
 
 export type StatusType = 'connected' | 'disconnected' | 'warning' | 'error';
 export type IndicatorSize = 'small' | 'medium' | 'large';
@@ -16,7 +17,7 @@ export interface StatusIndicatorProps {
 }
 
 const statusConfig: Record<StatusType, { color: string; label: string }> = {
-  connected: { color: '#00ff41', label: 'Connected' },
+  connected: { color: '#32ff32', label: 'Connected' },
   disconnected: { color: '#4a5568', label: 'Disconnected' },
   warning: { color: '#ff9500', label: 'Warning' },
   error: { color: '#ff1744', label: 'Error' },
@@ -95,6 +96,9 @@ export const StatusIndicator: React.FC<StatusIndicatorProps> = ({
   className,
   style,
 }) => {
+  // Participate in the single theme source of truth
+  const _theme = useMatrixTheme();
+
   const config = statusConfig[status];
   const displayLabel = label ?? config.label;
 

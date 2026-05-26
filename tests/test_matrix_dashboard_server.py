@@ -403,6 +403,20 @@ class TestPositionsEndpoint:
 
         assert positions == []
 
+    def test_positions_skips_row_with_zero_entry_price(self, server):
+        """Rows with entry_price=0 are skipped to avoid ZeroDivisionError."""
+        # Mix a zero-entry-price row with a valid row; only the valid one appears.
+        bad_row = ("BAD_STRAT", "ZZZ", "LONG", 0, None, 1640995200, 1000.0)
+        good_row = ("SNIPER_01_L", "MSTR", "LONG", 450.0, None, 1640995200, 1000.0)
+        cursor = server.postgres_client.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [bad_row, good_row]
+        server.redis_client.get.return_value = None  # use entry_price fallback
+
+        positions = server._get_positions()
+
+        assert len(positions) == 1
+        assert positions[0]["ticker"] == "MSTR"
+
     def test_positions_route_is_registered(self, server):
         """The /api/dashboard/positions route is registered on the Flask app."""
         rules = [rule.rule for rule in server.app.url_map.iter_rules()]
@@ -501,3 +515,76 @@ class TestGracefulDegradation:
         assert data["status"] == "healthy"
         assert data["redis_connected"] is False
         assert data["postgres_connected"] is False
+
+
+# ---------------------------------------------------------------------------
+# 10. Spec-required named test functions
+# ---------------------------------------------------------------------------
+
+def test_positions_api_endpoint():
+    """API returns current trading positions."""
+    with patch("matrix_dashboard_server.redis.Redis"), \
+         patch("matrix_dashboard_server.psycopg2.connect"):
+        from matrix_dashboard_server import create_app
+        app = create_app()
+    app.config["TESTING"] = True
+    client = app.test_client()
+
+    with patch('matrix_dashboard_server.MatrixDashboardServer._get_positions') as mock_positions:
+        mock_positions.return_value = [
+            {
+                'strategy_name': 'SNIPER_01_L',
+                'ticker': 'MSTR',
+                'direction': 'LONG',
+                'entry_price': 450.0,
+                'current_price': 455.0,
+                'pnl_percent': 1.11,
+                'pnl_usd': 500.0,
+                'entry_time': 1640995200,
+                'position_size': 1000.0
+            }
+        ]
+
+        response = client.get('/api/dashboard/positions')
+        assert response.status_code == 200
+        data = response.json
+        assert len(data['positions']) == 1
+        assert data['positions'][0]['strategy_name'] == 'SNIPER_01_L'
+
+
+def test_positions_websocket_subscription():
+    """WebSocket streams real-time position updates."""
+    with patch("matrix_dashboard_server.redis.Redis"), \
+         patch("matrix_dashboard_server.psycopg2.connect"):
+        from matrix_dashboard_server import create_app, _server_instance as _si_pre
+        app = create_app()
+    app.config["TESTING"] = True
+    from matrix_dashboard_server import _server_instance
+    socketio_client = _server_instance.socketio.test_client(app)
+
+    socketio_client.connect()
+    socketio_client.emit('subscribe_positions', {'client_id': 'test_client'})
+
+    # Should receive subscription confirmation
+    received = socketio_client.get_received()
+    assert len(received) > 0
+    assert received[-1]['name'] == 'positions_subscribed'
+
+
+def test_get_positions_from_database():
+    """Fetches position data from Matrix Pro database."""
+    with patch("matrix_dashboard_server.redis.Redis"), \
+         patch("matrix_dashboard_server.psycopg2.connect"):
+        from matrix_dashboard_server import MatrixDashboardServer
+        server = MatrixDashboardServer()
+
+    with patch.object(server.postgres_client, 'cursor') as mock_cursor:
+        mock_cursor.return_value.__enter__.return_value.fetchall.return_value = [
+            ('SNIPER_01_L', 'MSTR', 'LONG', 450.0, 455.0, 1640995200, 1000.0)
+        ]
+        server.redis_client.get.return_value = "455.0"
+
+        positions = server._get_positions()
+        assert len(positions) == 1
+        assert positions[0]['strategy_name'] == 'SNIPER_01_L'
+        assert positions[0]['pnl_percent'] == 1.11

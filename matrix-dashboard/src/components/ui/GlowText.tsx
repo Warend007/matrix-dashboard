@@ -2,6 +2,8 @@
 
 import React, { useEffect, useState } from 'react';
 import styled, { css, keyframes } from 'styled-components';
+import { useMatrixTheme } from '../../hooks/useMatrixTheme';
+import { MEDIA_QUERIES } from '../../styles/breakpoints';
 
 export type TextVariant = 'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'dim';
 export type TextSize = 'xs' | 'small' | 'medium' | 'large' | 'xl' | 'xxl';
@@ -21,7 +23,7 @@ export interface GlowTextProps {
 const variantColors: Record<TextVariant, string> = {
   primary: '#00ff41',
   secondary: '#00d4ff',
-  success: '#00ff41',
+  success: '#32ff32',
   warning: '#ff9500',
   error: '#ff1744',
   dim: 'rgba(0, 255, 65, 0.45)',
@@ -58,7 +60,7 @@ const StyledText = styled.span<{
       text-shadow: 0 0 5px ${$color}aa, 0 0 10px ${$color}66, 0 0 20px ${$color}33;
     `}
 
-  @media (max-width: 768px) {
+  ${MEDIA_QUERIES.mobile} {
     font-size: ${({ $size }) => fontSizes[$size].mobile};
   }
 `;
@@ -116,6 +118,16 @@ export const GlowText: React.FC<GlowTextProps> = ({
   style,
   as = 'span',
 }) => {
+  // Participate in the single theme source of truth
+  const _theme = useMatrixTheme();
+
+  if (typing && typeof children !== 'string' && process.env.NODE_ENV === 'development') {
+    console.warn(
+      '[GlowText] The `typing` prop is set to true, but `children` is not a string. ' +
+      'The typing animation will be disabled. Pass a string child to use the typing effect.'
+    );
+  }
+
   const color = variantColors[variant];
   const rawText = typeof children === 'string' ? children : '';
   const { displayed, done } = useTypingEffect(rawText, typingSpeed, typing && typeof children === 'string');

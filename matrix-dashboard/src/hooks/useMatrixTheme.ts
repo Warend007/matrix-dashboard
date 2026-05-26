@@ -39,7 +39,7 @@ export const useMatrixTheme = (): MatrixTheme => {
       card: '#2d3748',
       primary: '#00ff41',
       secondary: '#00d4ff',
-      success: '#00ff41',
+      success: '#32ff32',
       warning: '#ff9500',
       error: '#ff1744',
       text: '#00ff41',
