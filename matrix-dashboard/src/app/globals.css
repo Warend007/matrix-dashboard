@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+/* Matrix Pro Theme Variables */
+:root {
+  --matrix-black: #0d1117;
+  --matrix-dark-gray: #1a1f2e;
+  --matrix-light-gray: #2d3748;
+  --matrix-green: #00ff41;
+  --matrix-blue: #00d4ff;
+  --matrix-amber: #ff9500;
+  --matrix-red: #ff1744;
+  --matrix-glow: rgba(0, 255, 65, 0.3);
+  --matrix-subtle-grid: rgba(0, 212, 255, 0.1);
+}
+
+/* Base Matrix styling */
+* {
+  box-sizing: border-box;
+  padding: 0;
+  margin: 0;
+}
+
+html,
+body {
+  max-width: 100vw;
+  overflow-x: hidden;
+  background-color: var(--matrix-black);
+  color: var(--matrix-green);
+  font-family: 'Courier New', 'Monaco', monospace;
+}
+
+body {
+  background-image:
+    linear-gradient(90deg, var(--matrix-subtle-grid) 1px, transparent 1px),
+    linear-gradient(var(--matrix-subtle-grid) 1px, transparent 1px);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 0;
+  animation: matrixGrid 20s linear infinite;
+}
+
+@keyframes matrixGrid {
+  0% { background-position: 0 0, 0 0; }
+  100% { background-position: 20px 20px, 20px 20px; }
+}
+
+/* Matrix scan lines effect */
+body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(
+    transparent 0%,
+    rgba(0, 255, 65, 0.03) 50%,
+    transparent 100%
+  );
+  background-size: 100% 4px;
+  animation: scanlines 0.1s linear infinite;
+  pointer-events: none;
+  z-index: 1000;
+}
+
+@keyframes scanlines {
+  0% { background-position: 0 0; }
+  100% { background-position: 0 4px; }
+}
+
+/* Matrix glow effects */
+.matrix-glow {
+  box-shadow:
+    0 0 5px var(--matrix-glow),
+    0 0 10px var(--matrix-glow),
+    0 0 15px var(--matrix-glow);
+}
+
+.matrix-text-glow {
+  text-shadow:
+    0 0 5px currentColor,
+    0 0 10px currentColor,
+    0 0 15px currentColor;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--matrix-dark-gray);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--matrix-green);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--matrix-blue);
+}
+
+/* Remove Tailwind defaults for our theme */
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  html {
+    color-scheme: dark;
+  }
+}
