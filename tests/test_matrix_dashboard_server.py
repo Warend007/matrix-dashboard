@@ -302,7 +302,164 @@ class TestEnvironmentConfig:
 
 
 # ---------------------------------------------------------------------------
-# 7. Graceful degradation — server starts even when DBs are unreachable
+# 7. Positions REST endpoint — GET /api/dashboard/positions
+# ---------------------------------------------------------------------------
+
+class TestPositionsEndpoint:
+    def test_positions_returns_200(self, app_client):
+        """GET /api/dashboard/positions returns HTTP 200."""
+        response = app_client.get("/api/dashboard/positions")
+        assert response.status_code == 200
+
+    def test_positions_returns_json_with_positions_key(self, app_client):
+        """Response body has a 'positions' list."""
+        response = app_client.get("/api/dashboard/positions")
+        data = response.get_json()
+        assert "positions" in data
+        assert isinstance(data["positions"], list)
+
+    def test_positions_returns_timestamp(self, app_client):
+        """Response body includes a numeric 'timestamp'."""
+        response = app_client.get("/api/dashboard/positions")
+        data = response.get_json()
+        assert "timestamp" in data
+        assert isinstance(data["timestamp"], float)
+
+    def test_positions_returns_total_positions(self, app_client):
+        """Response body includes 'total_positions' count."""
+        response = app_client.get("/api/dashboard/positions")
+        data = response.get_json()
+        assert "total_positions" in data
+        assert isinstance(data["total_positions"], int)
+
+    def test_positions_only_accepts_get(self, app_client):
+        """POST /api/dashboard/positions is not allowed (405)."""
+        response = app_client.post("/api/dashboard/positions")
+        assert response.status_code == 405
+
+    def test_positions_data_shape(self, server):
+        """Positions from _get_positions() contain the expected fields."""
+        mock_row = ("SNIPER_01_L", "MSTR", "LONG", 450.0, 455.0, 1640995200, 1000.0)
+        cursor = server.postgres_client.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [mock_row]
+        # When Redis has no price, current_price falls back to entry_price (450.0)
+        server.redis_client.get.return_value = "455.0"
+
+        positions = server._get_positions()
+
+        assert len(positions) == 1
+        pos = positions[0]
+        for field in ("strategy_name", "ticker", "direction", "entry_price",
+                      "current_price", "pnl_percent", "pnl_usd",
+                      "entry_time", "position_size"):
+            assert field in pos, f"Missing field: {field}"
+
+    def test_positions_long_pnl_calculation(self, server):
+        """LONG position P&L is calculated correctly."""
+        mock_row = ("SNIPER_01_L", "MSTR", "LONG", 450.0, None, 1640995200, 1000.0)
+        cursor = server.postgres_client.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [mock_row]
+        server.redis_client.get.return_value = "455.0"  # current price
+
+        positions = server._get_positions()
+
+        assert len(positions) == 1
+        pos = positions[0]
+        unrounded_pnl_pct = ((455.0 - 450.0) / 450.0) * 100
+        assert pos["pnl_percent"] == round(unrounded_pnl_pct, 2)
+        assert pos["pnl_usd"] == round((unrounded_pnl_pct / 100) * 1000.0, 2)
+
+    def test_positions_short_pnl_calculation(self, server):
+        """SHORT position P&L is calculated correctly."""
+        mock_row = ("SNIPER_01_S", "TSLA", "SHORT", 800.0, None, 1640995200, 2000.0)
+        cursor = server.postgres_client.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [mock_row]
+        server.redis_client.get.return_value = "790.0"  # price dropped — SHORT wins
+
+        positions = server._get_positions()
+
+        assert len(positions) == 1
+        pos = positions[0]
+        assert pos["pnl_percent"] == round(((800.0 - 790.0) / 800.0) * 100, 2)
+        assert pos["pnl_usd"] == round((pos["pnl_percent"] / 100) * 2000.0, 2)
+
+    def test_positions_fallback_to_entry_price_when_redis_missing(self, server):
+        """When Redis has no price, entry_price is used as current_price."""
+        mock_row = ("SNIPER_01_L", "MSTR", "LONG", 450.0, None, 1640995200, 1000.0)
+        cursor = server.postgres_client.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [mock_row]
+        server.redis_client.get.return_value = None  # cache miss
+
+        positions = server._get_positions()
+
+        assert positions[0]["current_price"] == 450.0
+        assert positions[0]["pnl_percent"] == 0.0
+
+    def test_positions_returns_empty_list_on_db_failure(self, server):
+        """_get_positions() returns [] gracefully when Postgres raises."""
+        server.postgres_client.cursor.side_effect = Exception("db down")
+
+        positions = server._get_positions()
+
+        assert positions == []
+
+    def test_positions_route_is_registered(self, server):
+        """The /api/dashboard/positions route is registered on the Flask app."""
+        rules = [rule.rule for rule in server.app.url_map.iter_rules()]
+        assert "/api/dashboard/positions" in rules
+
+
+# ---------------------------------------------------------------------------
+# 8. WebSocket — subscribe_positions event
+# ---------------------------------------------------------------------------
+
+class TestPositionsWebSocket:
+    @pytest.fixture
+    def socketio_client(self, server):
+        """Return a flask_socketio test client for the mocked server."""
+        return server.socketio.test_client(server.app)
+
+    def test_subscribe_positions_emits_confirmation(self, server, socketio_client):
+        """Emitting 'subscribe_positions' returns a 'positions_subscribed' event."""
+        socketio_client.get_received()  # clear connect event
+        socketio_client.emit("subscribe_positions", {"client_id": "test_client"})
+        received = socketio_client.get_received()
+        assert len(received) > 0
+        assert any(e["name"] == "positions_subscribed" for e in received)
+
+    def test_subscribe_positions_confirmation_has_client_id(self, server, socketio_client):
+        """positions_subscribed payload contains the client_id."""
+        socketio_client.get_received()  # clear
+        socketio_client.emit("subscribe_positions", {"client_id": "client_abc"})
+        received = socketio_client.get_received()
+        confirmed = next(e for e in received if e["name"] == "positions_subscribed")
+        payload = confirmed["args"][0]
+        assert payload["client_id"] == "client_abc"
+
+    def test_subscribe_positions_confirmation_has_message(self, server, socketio_client):
+        """positions_subscribed payload contains a 'message' string."""
+        socketio_client.get_received()  # clear
+        socketio_client.emit("subscribe_positions", {"client_id": "x"})
+        received = socketio_client.get_received()
+        confirmed = next(e for e in received if e["name"] == "positions_subscribed")
+        payload = confirmed["args"][0]
+        assert "message" in payload
+        assert isinstance(payload["message"], str)
+
+    def test_subscribe_positions_uses_sid_when_no_client_id(self, server, socketio_client):
+        """positions_subscribed uses socket SID when client_id is omitted."""
+        socketio_client.get_received()  # clear
+        socketio_client.emit("subscribe_positions", {})
+        received = socketio_client.get_received()
+        confirmed = next(e for e in received if e["name"] == "positions_subscribed")
+        payload = confirmed["args"][0]
+        # SID is a non-empty string
+        assert isinstance(payload["client_id"], str)
+        assert len(payload["client_id"]) > 0
+
+
+# ---------------------------------------------------------------------------
+# 9. Graceful degradation — server starts even when DBs are unreachable
 # ---------------------------------------------------------------------------
 
 class TestGracefulDegradation:

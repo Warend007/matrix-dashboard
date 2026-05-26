@@ -124,6 +124,18 @@ class MatrixDashboardServer:
                 }
             )
 
+        @self.app.route("/api/dashboard/positions", methods=["GET"])
+        def get_positions():
+            """Get current trading positions with live P&L."""
+            positions = self._get_positions()
+            return jsonify(
+                {
+                    "positions": positions,
+                    "timestamp": time.time(),
+                    "total_positions": len(positions),
+                }
+            )
+
     # ---------------------------------------------------------------------- #
     # WebSocket events
     # ---------------------------------------------------------------------- #
@@ -143,6 +155,22 @@ class MatrixDashboardServer:
             sid = request.sid  # type: ignore[attr-defined]
             self.connected_clients.discard(sid)
             log.info("Client disconnected: %s (total=%d)", sid, len(self.connected_clients))
+
+        @self.socketio.on("subscribe_positions")
+        def handle_subscribe_positions(data):
+            """Subscribe the client to real-time position updates."""
+            sid = request.sid  # type: ignore[attr-defined]
+            client_id = data.get("client_id") if data else None
+            if not client_id:
+                client_id = sid
+            log.info("Client %s subscribed to positions", client_id)
+            emit(
+                "positions_subscribed",
+                {
+                    "client_id": client_id,
+                    "message": "Subscribed to position updates",
+                },
+            )
 
     # ---------------------------------------------------------------------- #
     # Connection health checks
@@ -168,6 +196,87 @@ class MatrixDashboardServer:
             return True
         except Exception:
             return False
+
+    # ---------------------------------------------------------------------- #
+    # Position data
+    # ---------------------------------------------------------------------- #
+
+    def _get_positions(self) -> list:
+        """Fetch active positions from Postgres and enrich with live Redis prices.
+
+        Returns a list of position dicts. Returns an empty list on any error so
+        callers always get a safe value without raising.
+        """
+        if self.postgres_client is None:
+            log.warning("Cannot fetch positions — no Postgres connection.")
+            return []
+
+        try:
+            with self.postgres_client.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT
+                        strategy_name,
+                        ticker,
+                        direction,
+                        entry_price,
+                        current_price,
+                        entry_time,
+                        position_size
+                    FROM active_positions
+                    WHERE status = 'ACTIVE'
+                    ORDER BY entry_time DESC
+                    """
+                )
+                rows = cursor.fetchall()
+
+            positions = []
+            for row in rows:
+                strategy_name, ticker, direction, entry_price, _db_price, entry_time, position_size = row
+
+                # Current price from Redis — fall back to entry_price on cache miss
+                current_price = entry_price
+                if self.redis_client is not None:
+                    try:
+                        raw = self.redis_client.get(f"market_data:{ticker}:price")
+                        if raw is not None:
+                            current_price = float(raw)
+                    except Exception:
+                        log.debug("Redis price lookup failed for %s — using entry price.", ticker)
+
+                # P&L calculation
+                if direction == "LONG":
+                    pnl_percent = ((current_price - entry_price) / entry_price) * 100
+                else:  # SHORT
+                    pnl_percent = ((entry_price - current_price) / entry_price) * 100
+
+                pnl_usd = (pnl_percent / 100) * position_size
+
+                # Normalise entry_time to a plain Unix timestamp int
+                if hasattr(entry_time, "timestamp"):
+                    entry_time_ts = int(entry_time.timestamp())
+                else:
+                    entry_time_ts = int(entry_time) if entry_time is not None else 0
+
+                positions.append(
+                    {
+                        "strategy_name": strategy_name,
+                        "ticker": ticker,
+                        "direction": direction,
+                        "entry_price": entry_price,
+                        "current_price": current_price,
+                        "pnl_percent": round(pnl_percent, 2),
+                        "pnl_usd": round(pnl_usd, 2),
+                        "entry_time": entry_time_ts,
+                        "position_size": position_size,
+                    }
+                )
+
+            return positions
+
+        except Exception as e:
+            log.error("Error fetching positions: %s", e)
+            return []
 
     # ---------------------------------------------------------------------- #
     # Entrypoint
